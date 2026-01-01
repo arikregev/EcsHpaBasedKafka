@@ -1,0 +1,69 @@
+# KEDA Operator Configuration
+# Self-contained installation - no external chart dependencies required
+
+# KEDA operator image
+operator:
+  image:
+    repository: ghcr.io/kedacore/keda
+    tag: "2.12.0"
+  
+  # Resource limits
+  resources:
+    limits:
+      cpu: 1000m
+      memory: 1000Mi
+    requests:
+      cpu: 100m
+      memory: 100Mi
+  
+  # Replica count
+  replicaCount: 1
+
+# Metrics API server configuration
+metricsServer:
+  enabled: true
+  
+  image:
+    repository: ghcr.io/kedacore/keda-metrics-apiserver
+    tag: "2.12.0"
+  
+  resources:
+    limits:
+      cpu: 1000m
+      memory: 1000Mi
+    requests:
+      cpu: 100m
+      memory: 100Mi
+  
+  # Replica count
+  replicaCount: 1
+
+# Webhooks configuration
+webhooks:
+  enabled: true
+
+# Service account configuration
+serviceAccount:
+  create: true
+  name: keda-operator
+  annotations: {}
+
+# Security context
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  fsGroup: 1000
+
+# Pod security context
+podSecurityContext:
+  fsGroup: 1000
+
+# Node selector, tolerations, and affinity (customize as needed)
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Namespace configuration
+namespace:
+  create: true
+  name: keda

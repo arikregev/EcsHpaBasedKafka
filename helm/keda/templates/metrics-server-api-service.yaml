@@ -1,0 +1,34 @@
+{{- if .Values.metricsServer.enabled }}
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata:
+  name: v1beta1.external.metrics.k8s.io
+  labels:
+    {{- include "keda.labels" . | nindent 4 }}
+spec:
+  service:
+    name: keda-metrics-apiserver
+    namespace: {{ include "keda.namespace" . }}
+  group: external.metrics.k8s.io
+  version: v1beta1
+  insecureSkipTLSVerify: true
+  groupPriorityMinimum: 100
+  versionPriority: 100
+---
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata:
+  name: v1beta1.metrics.k8s.io
+  labels:
+    {{- include "keda.labels" . | nindent 4 }}
+spec:
+  service:
+    name: keda-metrics-apiserver
+    namespace: {{ include "keda.namespace" . }}
+  group: metrics.k8s.io
+  version: v1beta1
+  insecureSkipTLSVerify: true
+  groupPriorityMinimum: 100
+  versionPriority: 100
+{{- end }}
+

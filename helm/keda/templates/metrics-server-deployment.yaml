@@ -1,0 +1,55 @@
+{{- if .Values.metricsServer.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keda-metrics-apiserver
+  namespace: {{ include "keda.namespace" . }}
+  labels:
+    {{- include "keda.labels" . | nindent 4 }}
+    app: keda-metrics-apiserver
+spec:
+  replicas: {{ .Values.metricsServer.replicaCount }}
+  selector:
+    matchLabels:
+      app: keda-metrics-apiserver
+  template:
+    metadata:
+      labels:
+        app: keda-metrics-apiserver
+        {{- include "keda.selectorLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ .Values.serviceAccount.name }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+      - name: keda-metrics-apiserver
+        image: "{{ .Values.metricsServer.image.repository }}:{{ .Values.metricsServer.image.tag }}"
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          {{- toYaml .Values.securityContext | nindent 12 }}
+        command:
+        - /keda-adapter
+        args:
+        - --secure-port=6443
+        - --cert-dir=/tmp/cert
+        - --v=0
+        ports:
+        - name: https
+          containerPort: 6443
+          protocol: TCP
+        resources:
+          {{- toYaml .Values.metricsServer.resources | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
+

@@ -1,0 +1,79 @@
+# Kafka Scalers Configuration
+# This chart creates KEDA ScaledObjects for autoscaling OpenShift services based on Kafka topic metrics
+
+# Global Kafka configuration
+kafka:
+  # Kafka broker addresses (comma-separated)
+  brokers: "kafka-broker:9092"
+  
+  # Default consumer group (used if not specified per topic)
+  defaultConsumerGroup: "default-consumer-group"
+  
+  # Default lag threshold per partition (used if not specified per topic)
+  defaultLagThreshold: 1000
+  
+  # Kafka authentication (optional)
+  # tls:
+  #   enabled: false
+  #   ca: ""
+  #   cert: ""
+  #   key: ""
+  # sasl:
+  #   enabled: false
+  #   mechanism: "plain"  # plain, scram-sha256, scram-sha512
+  #   username: ""
+  #   password: ""
+
+# Service configurations
+# Each service can monitor multiple Kafka topics
+services:
+  # Example: Service with multiple topics
+  - name: order-service
+    # Target deployment name (must exist in the same namespace)
+    deploymentName: order-service
+    # Namespace where the deployment exists (defaults to release namespace)
+    namespace: ""
+    
+    # Multiple topics configuration
+    topics:
+      - name: orders
+        consumerGroup: order-service-group
+        lagThreshold: 1000
+      - name: order-events
+        consumerGroup: order-service-group
+        lagThreshold: 500
+    
+    # Scaling configuration
+    minReplicas: 2
+    maxReplicas: 10
+    
+    # Scaling behavior with multiple topics
+    # "or" = scale based on max lag across all topics (default)
+    # "and" = scale only if all topics exceed their thresholds
+    scalingBehavior: "or"
+    
+    # Cooldown periods (in seconds)
+    scaleUpCooldown: 60
+    scaleDownCooldown: 300
+    
+    # Polling interval (in seconds)
+    pollingInterval: 30
+  
+  # Example: Service with single topic
+  - name: payment-service
+    deploymentName: payment-service
+    topics:
+      - name: payments
+    minReplicas: 1
+    maxReplicas: 5
+    # Uses default lag threshold from kafka.defaultLagThreshold
+    lagThreshold: 500
+
+# Global scaling defaults (used if not specified per service)
+scaling:
+  defaultMinReplicas: 1
+  defaultMaxReplicas: 10
+  defaultScaleUpCooldown: 60
+  defaultScaleDownCooldown: 300
+  defaultPollingInterval: 30
+
