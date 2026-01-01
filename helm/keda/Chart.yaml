@@ -1,7 +1,0 @@
-apiVersion: v2
-name: keda
-description: A Helm chart for KEDA (Kubernetes Event-Driven Autoscaling) operator
-type: application
-version: 0.1.0
-appVersion: "2.12.0"
-

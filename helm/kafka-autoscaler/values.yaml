@@ -1,0 +1,91 @@
+# Kafka Autoscaler Configuration
+
+# Image configuration
+image:
+  repository: kafka-autoscaler
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+# Service account
+serviceAccount:
+  create: true
+  name: kafka-autoscaler
+  annotations: {}
+
+# Deployment configuration
+replicaCount: 1
+
+# Resource limits
+resources:
+  limits:
+    cpu: 500m
+    memory: 512Mi
+  requests:
+    cpu: 100m
+    memory: 256Mi
+
+# Application configuration
+config:
+  # Kafka connection
+  kafka:
+    brokers: "kafka:9092"
+    consumerGroup: "kafka-autoscaler"
+  
+  # Services to monitor and scale
+  services:
+    - name: order-service
+      deploymentName: order-service
+      namespace: default
+      topics:
+        - name: orders
+          consumerGroup: order-service-group
+        - name: order-events
+          consumerGroup: order-service-group
+      scaling:
+        minReplicas: 2
+        maxReplicas: 10
+        behavior: "or"
+        metrics:
+          consumerLag:
+            enabled: true
+            threshold: 1000
+            weight: 1.0
+          messageRate:
+            enabled: true
+            threshold: 100
+            weight: 0.5
+          partitionUtilization:
+            enabled: false
+        cooldown:
+          scaleUp: 60
+          scaleDown: 300
+        pollingInterval: 30
+
+# Environment variables
+env:
+  - name: KAFKA_BROKERS
+    value: "kafka:9092"
+  - name: KUBERNETES_NAMESPACE
+    value: "default"
+  - name: APP_CONFIG_PATH
+    value: "/etc/kafka-autoscaler/application.properties"
+
+# Node selector, tolerations, affinity
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Security context
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 185
+  fsGroup: 185
+
+podSecurityContext:
+  fsGroup: 185
+
+# Service configuration
+service:
+  type: ClusterIP
+  port: 8080
+

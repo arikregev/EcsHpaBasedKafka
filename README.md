@@ -1,13 +1,15 @@
-# Kafka-Based Autoscaling for OpenShift using KEDA
+# Kafka-Based Autoscaling for OpenShift
 
-This repository contains Helm charts for automatically scaling OpenShift services based on Kafka topic metrics using KEDA (Kubernetes Event-Driven Autoscaling).
+A custom Quarkus-based service that monitors Kafka topics and automatically scales OpenShift deployments based on configurable metrics (consumer lag, message rate, partition utilization).
 
 ## Overview
 
-The solution consists of two main components:
-
-1. **KEDA Operator**: Installs the KEDA operator on your OpenShift cluster
-2. **Kafka Scalers**: Configures ScaledObjects that monitor Kafka topics and scale your services automatically
+This solution provides a self-contained Quarkus application that:
+- Monitors multiple Kafka topics per service
+- Collects configurable metrics (consumer lag, message rate, partition utilization)
+- Automatically scales OpenShift deployments via Kubernetes API
+- Supports OR/AND scaling logic for multiple topics
+- Works in air-gapped environments with no external dependencies
 
 ### Architecture
 
@@ -17,13 +19,14 @@ The solution consists of two main components:
 └────────┬────────┘
          │
          ▼
-┌─────────────────┐
-│  KEDA Operator  │ ◄─── Monitors consumer lag
-└────────┬────────┘
+┌─────────────────────────┐
+│  Quarkus Autoscaler     │ ◄─── Monitors metrics
+│  Service                 │      Calculates scaling
+└────────┬────────────────┘
          │
          ▼
 ┌─────────────────┐
-│  Kubernetes HPA │ ◄─── Created by KEDA
+│  Kubernetes API │ ◄─── Scales deployments
 └────────┬────────┘
          │
          ▼
@@ -36,116 +39,78 @@ The solution consists of two main components:
 ## Prerequisites
 
 - OpenShift cluster (or Kubernetes cluster)
-- `kubectl` configured to access your cluster
-- `helm` 3.x installed
+- `kubectl` or `oc` configured to access your cluster
+- `helm` 3.x installed (optional, for deployment)
+- Java 21 JDK and Maven 3.9+ (for building)
+- Docker or Buildah (for building container image)
 - Kafka cluster accessible from your OpenShift cluster
 - Existing OpenShift deployments that consume from Kafka topics
-- Access to container images (if using private registry, ensure images are available):
-  - `ghcr.io/kedacore/keda:2.12.0`
-  - `ghcr.io/kedacore/keda-metrics-apiserver:2.12.0`
 
-**Note**: This solution is self-contained and does not require internet access during installation. All Helm charts and manifests are included in this repository.
+**Note**: This solution is fully self-contained and works in air-gapped environments. No internet access is required at runtime.
 
-## Installation
+## Quick Start
 
-### Step 1: Install KEDA Operator
-
-This chart is self-contained and does not require internet access or external chart repositories.
-
-**Important**: Depending on your Helm version, CRDs may need to be installed separately. See `helm/keda/INSTALL_CRDS.md` for details.
-
-#### Quick Install (Helm 3.11+)
+### 1. Build the Application
 
 ```bash
-# Install KEDA operator (CRDs are included in the chart)
-helm install keda ./helm/keda --namespace keda --create-namespace
+# Build with Maven
+mvn clean package -DskipTests
+
+# Build container image
+docker build -t kafka-autoscaler:1.0.0 .
 ```
 
-#### Manual CRD Install (Older Helm versions or cluster policies)
+See [BUILD.md](BUILD.md) for detailed build instructions.
 
-```bash
-# Install CRDs first
-kubectl apply -f helm/keda/templates/crds.yaml
+### 2. Configure Services
 
-# Then install KEDA operator
-helm install keda ./helm/keda --namespace keda --create-namespace
-```
-
-Verify installation:
-
-```bash
-kubectl get pods -n keda
-```
-
-You should see the KEDA operator and metrics API server pods running.
-
-### Step 2: Configure Kafka Scalers
-
-1. Edit `helm/kafka-scalers/values.yaml` to configure your services and topics:
+Edit `helm/kafka-autoscaler/values.yaml` to configure your services. The Helm chart will automatically convert the YAML values to `application.properties` format in the ConfigMap:
 
 ```yaml
-kafka:
-  brokers: "your-kafka-broker:9092"
-  defaultConsumerGroup: "default-consumer-group"
-  defaultLagThreshold: 1000
-
-services:
-  - name: order-service
-    deploymentName: order-service
-    topics:
-      - name: orders
-        consumerGroup: order-service-group
-        lagThreshold: 1000
-      - name: order-events
-        consumerGroup: order-service-group
-        lagThreshold: 500
-    minReplicas: 2
-    maxReplicas: 10
-    scalingBehavior: "or"
+config:
+  kafka:
+    brokers: "kafka:9092"
+    consumerGroup: "kafka-autoscaler"
+  
+  services:
+    - name: order-service
+      deploymentName: order-service
+      namespace: default
+      topics:
+        - name: orders
+          consumerGroup: order-service-group
+        - name: order-events
+          consumerGroup: order-service-group
+      scaling:
+        minReplicas: 2
+        maxReplicas: 10
+        behavior: "or"
+        metrics:
+          consumerLag:
+            enabled: true
+            threshold: 1000
+            weight: 1.0
+          messageRate:
+            enabled: true
+            threshold: 100
+            weight: 0.5
+        cooldown:
+          scaleUp: 60
+          scaleDown: 300
 ```
 
-2. Install the Kafka scalers:
+Alternatively, you can provide a direct `application.properties` file that will be mounted as a ConfigMap.
+
+### 3. Deploy
 
 ```bash
-helm install kafka-scalers ./helm/kafka-scalers
-```
-
-### Step 3: Verify ScaledObjects
-
-```bash
-kubectl get scaledobjects
-kubectl describe scaledobject <service-name>-scaledobject
+# Deploy with Helm
+helm install kafka-autoscaler ./helm/kafka-autoscaler \
+  --namespace kafka-autoscaler \
+  --create-namespace
 ```
 
 ## Configuration
-
-### Kafka Configuration
-
-```yaml
-kafka:
-  # Required: Kafka broker addresses
-  brokers: "kafka-broker:9092"
-  
-  # Default consumer group (used if not specified per topic)
-  defaultConsumerGroup: "default-consumer-group"
-  
-  # Default lag threshold per partition
-  defaultLagThreshold: 1000
-  
-  # Optional: TLS configuration
-  tls:
-    enabled: true
-    ca: "base64-encoded-ca-cert"
-    cert: "base64-encoded-cert"
-    key: "base64-encoded-key"
-  
-  # Optional: SASL authentication
-  sasl:
-    enabled: true
-    mechanism: "plain"  # or "scram-sha256", "scram-sha512"
-    username: "kafka-user"
-    password: "kafka-password"
-```
 
 ### Service Configuration
 
@@ -154,180 +119,254 @@ Each service can monitor multiple Kafka topics:
 ```yaml
 services:
   - name: my-service
-    # Target deployment name (must exist)
     deploymentName: my-service
-    
-    # Namespace (defaults to release namespace)
-    namespace: "my-namespace"
-    
-    # Multiple topics configuration
+    namespace: default
     topics:
       - name: topic-1
         consumerGroup: my-service-group
-        lagThreshold: 1000
       - name: topic-2
         consumerGroup: my-service-group
-        lagThreshold: 500
-    
-    # Scaling configuration
-    minReplicas: 2
-    maxReplicas: 10
-    
-    # Scaling behavior with multiple topics
-    # "or" = scale based on max lag (default)
-    # "and" = scale only if all topics exceed threshold
-    scalingBehavior: "or"
-    
-    # Cooldown periods (seconds)
-    scaleUpCooldown: 60
-    scaleDownCooldown: 300
-    
-    # Polling interval (seconds)
-    pollingInterval: 30
+    scaling:
+      minReplicas: 2
+      maxReplicas: 10
+      behavior: "or"  # or "and"
+      metrics:
+        consumerLag:
+          enabled: true
+          threshold: 1000
+          weight: 1.0
+        messageRate:
+          enabled: true
+          threshold: 100
+          weight: 0.5
+        partitionUtilization:
+          enabled: false
+      cooldown:
+        scaleUp: 60    # seconds
+        scaleDown: 300 # seconds
+      pollingInterval: 30  # seconds
 ```
+
+### Metrics Configuration
+
+The autoscaler supports three configurable metrics:
+
+1. **Consumer Lag**: Number of messages behind per partition
+   - Threshold: Maximum lag before scaling
+   - Weight: Influence on scaling decision
+
+2. **Message Rate**: Messages per second per partition
+   - Threshold: Maximum rate before scaling
+   - Weight: Influence on scaling decision
+
+3. **Partition Utilization**: Percentage of partition capacity used
+   - Threshold: Maximum utilization before scaling
+   - Weight: Influence on scaling decision
 
 ### Scaling Behavior
 
-When a service monitors multiple topics, you can configure how scaling decisions are made:
+When a service monitors multiple topics:
 
-- **OR logic (default)**: Scales based on the maximum lag across all topics. If any topic has high lag, the service scales up.
+- **OR logic (default)**: Scales based on the maximum metric value across all topics. If any topic has high load, the service scales up.
 - **AND logic**: Scales only when all topics exceed their thresholds. More conservative scaling.
+
+### Scaling Formula
+
+```
+scaleFactor = max(
+  (consumerLag / lagThreshold) * lagWeight,
+  (messageRate / rateThreshold) * rateWeight,
+  (partitionUtilization / utilThreshold) * utilWeight
+)
+targetReplicas = min(maxReplicas, max(minReplicas, currentReplicas * scaleFactor))
+```
 
 ## Examples
 
 ### Example 1: Single Topic Service
 
-```yaml
-services:
-  - name: payment-service
-    deploymentName: payment-service
-    topics:
-      - name: payments
-    minReplicas: 1
-    maxReplicas: 5
-    lagThreshold: 500
+```properties
+services.0.name=payment-service
+services.0.deploymentName=payment-service
+services.0.topics.0.name=payments
+services.0.topics.0.consumerGroup=payment-service-group
+services.0.scaling.minReplicas=1
+services.0.scaling.maxReplicas=5
+services.0.scaling.metrics.consumerLag.enabled=true
+services.0.scaling.metrics.consumerLag.threshold=500
 ```
 
 ### Example 2: Multiple Topics with OR Logic
 
-```yaml
-services:
-  - name: order-service
-    deploymentName: order-service
-    topics:
-      - name: orders
-        consumerGroup: order-service-group
-        lagThreshold: 1000
-      - name: order-events
-        consumerGroup: order-service-group
-        lagThreshold: 500
-    minReplicas: 2
-    maxReplicas: 10
-    scalingBehavior: "or"  # Scale if ANY topic has high lag
+```properties
+services.0.name=order-service
+services.0.deploymentName=order-service
+services.0.topics.0.name=orders
+services.0.topics.0.consumerGroup=order-service-group
+services.0.topics.1.name=order-events
+services.0.topics.1.consumerGroup=order-service-group
+services.0.scaling.minReplicas=2
+services.0.scaling.maxReplicas=10
+services.0.scaling.behavior=or
+services.0.scaling.metrics.consumerLag.enabled=true
+services.0.scaling.metrics.consumerLag.threshold=1000
 ```
 
 ### Example 3: Multiple Topics with AND Logic
 
-```yaml
-services:
-  - name: analytics-service
-    deploymentName: analytics-service
-    topics:
-      - name: user-events
-        lagThreshold: 2000
-      - name: system-events
-        lagThreshold: 1500
-    minReplicas: 3
-    maxReplicas: 20
-    scalingBehavior: "and"  # Scale only if ALL topics have high lag
+```properties
+services.0.name=analytics-service
+services.0.deploymentName=analytics-service
+services.0.topics.0.name=user-events
+services.0.topics.0.consumerGroup=analytics-group
+services.0.topics.1.name=system-events
+services.0.topics.1.consumerGroup=analytics-group
+services.0.scaling.minReplicas=3
+services.0.scaling.maxReplicas=20
+services.0.scaling.behavior=and
+services.0.scaling.metrics.consumerLag.enabled=true
+services.0.scaling.metrics.consumerLag.threshold=2000
 ```
 
 ## Monitoring
 
-### Check ScaledObject Status
+### Check Service Status
 
 ```bash
-kubectl get scaledobjects
-kubectl describe scaledobject <service-name>-scaledobject
+# Check pods
+kubectl get pods -n kafka-autoscaler
+
+# Check logs
+kubectl logs -n kafka-autoscaler -l app.kubernetes.io/name=kafka-autoscaler -f
+
+# Check service
+kubectl get svc -n kafka-autoscaler
 ```
 
-### Check HPA Status
-
-KEDA automatically creates HPA resources:
+### Health Endpoints
 
 ```bash
-kubectl get hpa
-kubectl describe hpa <service-name>
+# Liveness probe
+curl http://kafka-autoscaler:8080/health/live
+
+# Readiness probe
+curl http://kafka-autoscaler:8080/health/ready
+
+# General health
+curl http://kafka-autoscaler:8080/health
 ```
 
 ### View Scaling Events
 
 ```bash
-kubectl get events --sort-by='.lastTimestamp' | grep scaledobject
+# Check deployment scaling
+kubectl get deployments -A --watch
+
+# View autoscaler logs for scaling decisions
+kubectl logs -n kafka-autoscaler -l app.kubernetes.io/name=kafka-autoscaler | grep -i scale
 ```
 
 ## Troubleshooting
 
-### ScaledObject Not Scaling
+### Service Not Scaling
 
-1. Verify KEDA is running:
+1. **Check Configuration**:
    ```bash
-   kubectl get pods -n keda
+   kubectl get configmap -n kafka-autoscaler kafka-autoscaler-config -o yaml
    ```
 
-2. Check ScaledObject status:
+2. **Verify Kafka Connectivity**:
+   - Check Kafka broker addresses
+   - Verify network connectivity from pod to Kafka
+   - Check consumer group exists
+
+3. **Check Kubernetes Permissions**:
    ```bash
-   kubectl describe scaledobject <service-name>-scaledobject
+   kubectl get clusterrole kafka-autoscaler
+   kubectl get clusterrolebinding kafka-autoscaler
    ```
 
-3. Verify Kafka connectivity:
-   - Ensure Kafka brokers are accessible from OpenShift
-   - Check consumer group exists and has active consumers
-   - Verify topic names are correct
-
-4. Check HPA status:
+4. **Review Logs**:
    ```bash
-   kubectl describe hpa <service-name>
+   kubectl logs -n kafka-autoscaler -l app.kubernetes.io/name=kafka-autoscaler
    ```
 
 ### Common Issues
 
-**Issue**: ScaledObject shows "Unknown" status
-- **Solution**: Check KEDA operator logs: `kubectl logs -n keda -l app=keda-operator`
+**Issue**: Service shows "Unknown" status
+- **Solution**: Check pod logs for Kafka connection errors
 
 **Issue**: Service not scaling despite high lag
-- **Solution**: Verify `maxReplicas` is not already reached and deployment is not paused
+- **Solution**: 
+  - Verify `maxReplicas` is not already reached
+  - Check cooldown period hasn't expired
+  - Verify deployment name matches exactly
 
 **Issue**: Authentication errors
-- **Solution**: Verify TLS/SASL configuration in `values.yaml` matches your Kafka setup
+- **Solution**: Verify ServiceAccount has proper RBAC permissions
+
+**Issue**: Configuration not loading
+- **Solution**: 
+  - Check ConfigMap is mounted correctly
+  - Verify properties syntax in ConfigMap (check for `application.properties` key)
+  - Check `APP_CONFIG_PATH` environment variable points to `/etc/kafka-autoscaler/application.properties`
+
+## Updating Configuration
+
+### Option 1: Update ConfigMap
+
+```bash
+# Edit the ConfigMap
+kubectl edit configmap -n kafka-autoscaler kafka-autoscaler-config
+
+# Restart the pod
+kubectl rollout restart deployment/kafka-autoscaler -n kafka-autoscaler
+```
+
+### Option 2: Update via Helm
+
+```bash
+# Update values.yaml and upgrade
+helm upgrade kafka-autoscaler ./helm/kafka-autoscaler \
+  --namespace kafka-autoscaler \
+  -f updated-values.yaml
+```
 
 ## Uninstallation
 
 ```bash
-# Remove Kafka scalers
-helm uninstall kafka-scalers
+# Remove with Helm
+helm uninstall kafka-autoscaler --namespace kafka-autoscaler
 
-# Remove KEDA operator (optional - only if not used by other services)
-helm uninstall keda
+# Or with kubectl
+kubectl delete -f helm/kafka-autoscaler/templates/
 ```
 
-## Advanced Configuration
+## Development
 
-### Custom Metrics
+### Running Locally
 
-KEDA supports custom metrics beyond consumer lag. Refer to the [KEDA documentation](https://keda.sh/docs/) for advanced configurations.
+```bash
+# Run with Maven
+mvn quarkus:dev
 
-### Multiple Namespaces
+# Or run the built JAR
+java -jar target/kafka-autoscaler-1.0.0-SNAPSHOT-runner.jar
+```
 
-To deploy scalers across multiple namespaces, use Helm's `--namespace` flag or configure `namespace` per service in `values.yaml`.
+### Building
 
-## References
+See [BUILD.md](BUILD.md) for detailed build and deployment instructions.
 
-- [KEDA Documentation](https://keda.sh/docs/)
-- [KEDA Kafka Scaler](https://keda.sh/docs/scalers/apache-kafka/)
-- [KEDA Helm Chart](https://github.com/kedacore/charts)
+## Technology Stack
+
+- **Java 21**: Runtime
+- **Quarkus 3.30+**: Framework
+- **Maven 3.9+**: Build tool
+- **Kafka Client**: For monitoring topics
+- **Kubernetes Client (Fabric8)**: For scaling deployments
+- **SmallRye Health**: For health checks
 
 ## License
 
 [Add your license here]
-

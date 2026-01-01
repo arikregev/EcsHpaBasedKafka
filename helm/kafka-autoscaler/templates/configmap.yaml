@@ -1,0 +1,73 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "kafka-autoscaler.fullname" . }}-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kafka-autoscaler.labels" . | nindent 4 }}
+data:
+  application.properties: |
+# Kafka Configuration
+kafka.brokers={{ .Values.config.kafka.brokers }}
+kafka.consumerGroup={{ .Values.config.kafka.consumerGroup }}
+{{- if .Values.config.kafka.tls }}
+{{- if .Values.config.kafka.tls.enabled }}
+kafka.tls.enabled=true
+{{- if .Values.config.kafka.tls.ca }}
+kafka.tls.ca={{ .Values.config.kafka.tls.ca }}
+{{- end }}
+{{- if .Values.config.kafka.tls.cert }}
+kafka.tls.cert={{ .Values.config.kafka.tls.cert }}
+{{- end }}
+{{- if .Values.config.kafka.tls.key }}
+kafka.tls.key={{ .Values.config.kafka.tls.key }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if .Values.config.kafka.sasl }}
+{{- if .Values.config.kafka.sasl.enabled }}
+kafka.sasl.enabled=true
+kafka.sasl.mechanism={{ .Values.config.kafka.sasl.mechanism }}
+{{- if .Values.config.kafka.sasl.username }}
+kafka.sasl.username={{ .Values.config.kafka.sasl.username }}
+{{- end }}
+{{- if .Values.config.kafka.sasl.password }}
+kafka.sasl.password={{ .Values.config.kafka.sasl.password }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+# Services Configuration
+{{- range $index, $service := .Values.config.services }}
+services.{{ $index }}.name={{ $service.name }}
+services.{{ $index }}.deploymentName={{ $service.deploymentName | default $service.name }}
+services.{{ $index }}.namespace={{ $service.namespace | default "default" }}
+{{- range $tIndex, $topic := $service.topics }}
+services.{{ $index }}.topics.{{ $tIndex }}.name={{ $topic.name }}
+services.{{ $index }}.topics.{{ $tIndex }}.consumerGroup={{ $topic.consumerGroup }}
+{{- end }}
+services.{{ $index }}.scaling.minReplicas={{ $service.scaling.minReplicas | default 1 }}
+services.{{ $index }}.scaling.maxReplicas={{ $service.scaling.maxReplicas | default 10 }}
+services.{{ $index }}.scaling.behavior={{ $service.scaling.behavior | default "or" }}
+services.{{ $index }}.scaling.pollingInterval={{ $service.scaling.pollingInterval | default 30 }}
+{{- if $service.scaling.metrics.consumerLag }}
+services.{{ $index }}.scaling.metrics.consumerLag.enabled={{ $service.scaling.metrics.consumerLag.enabled | default true }}
+services.{{ $index }}.scaling.metrics.consumerLag.threshold={{ $service.scaling.metrics.consumerLag.threshold | default 1000 }}
+services.{{ $index }}.scaling.metrics.consumerLag.weight={{ $service.scaling.metrics.consumerLag.weight | default 1.0 }}
+{{- end }}
+{{- if $service.scaling.metrics.messageRate }}
+services.{{ $index }}.scaling.metrics.messageRate.enabled={{ $service.scaling.metrics.messageRate.enabled | default true }}
+services.{{ $index }}.scaling.metrics.messageRate.threshold={{ $service.scaling.metrics.messageRate.threshold | default 100 }}
+services.{{ $index }}.scaling.metrics.messageRate.weight={{ $service.scaling.metrics.messageRate.weight | default 0.5 }}
+{{- end }}
+{{- if $service.scaling.metrics.partitionUtilization }}
+services.{{ $index }}.scaling.metrics.partitionUtilization.enabled={{ $service.scaling.metrics.partitionUtilization.enabled | default false }}
+services.{{ $index }}.scaling.metrics.partitionUtilization.threshold={{ $service.scaling.metrics.partitionUtilization.threshold | default 80 }}
+services.{{ $index }}.scaling.metrics.partitionUtilization.weight={{ $service.scaling.metrics.partitionUtilization.weight | default 1.0 }}
+{{- end }}
+{{- if $service.scaling.cooldown }}
+services.{{ $index }}.scaling.cooldown.scaleUp={{ $service.scaling.cooldown.scaleUp | default 60 }}
+services.{{ $index }}.scaling.cooldown.scaleDown={{ $service.scaling.cooldown.scaleDown | default 300 }}
+{{- end }}
+
+{{- end }}
